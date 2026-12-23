@@ -1,11 +1,11 @@
 <script setup>
 import { ref } from 'vue'
-import { supabase } from '@utils/supabase'
+import { supabase } from '../../../utils/supabase'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
 
-defineProps({
+const props = defineProps({
   isFormVisible: {
     type: Boolean,
     required: true,
@@ -16,35 +16,35 @@ defineProps({
   },
 })
 
+const emit = defineEmits(['closeForm', 'notify'])
 const memberName = ref('')
 
-// Adds a member in the database for the current room
-const addMember = async (membersItems) => {
+const addMember = async () => {
   try {
     const { data, error: memberError } = await supabase
       .from('Members')
-      .insert({ name: memberName.value, room_id: route.params.roomId })
+      .insert({ name: memberName.value.trim(), room_id: route.params.roomId })
       .select()
 
-    if (memberError) {
-      throw memberError
-    }
-    if (membersItems) {
-      for (const member of membersItems) {
+    if (memberError) throw memberError
+
+    if (props.membersItems) {
+      for (const member of props.membersItems) {
         for (const memberItem of member.memberItems) {
           const { error: consumptionError } = await supabase
             .from('ItemConsumptions')
             .insert({ item_id: memberItem.id, member_id: data[0].id, proportion: 0 })
             .select()
 
-          if (consumptionError) {
-            throw consumptionError
-          }
+          if (consumptionError) throw consumptionError
         }
       }
     }
 
+    const addedName = memberName.value.trim()
     memberName.value = ''
+    emit('closeForm')
+    emit('notify', `${addedName} added to room`)
   } catch (error) {
     alert(error.message)
   }
@@ -52,87 +52,50 @@ const addMember = async (membersItems) => {
 </script>
 
 <template>
-  <div id="form-overlay" :class="{ isFormVisible: isFormVisible }">
-    <div id="form-background" @click="$emit('closeForm')"></div>
-    <form id="form" @submit.prevent="addMember(membersItems)">
-      <h1>New member</h1>
-      <input type="text" placeholder="Name" v-model="memberName" required />
-      <button type="submit">Submit</button>
-    </form>
+  <div
+    v-if="isFormVisible"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+  >
+    <div class="fixed inset-0 bg-ink/45" @click="emit('closeForm')"></div>
+    <div class="relative z-10 w-full max-w-md bg-surface rounded-2xl border border-hairline shadow-xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-hairline flex items-center justify-between">
+        <h3 class="font-serif text-xl font-semibold text-ink">Add member</h3>
+        <button
+          type="button"
+          @click="emit('closeForm')"
+          class="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-stone cursor-pointer"
+        >
+          ✕
+        </button>
+      </div>
+      <form @submit.prevent="addMember" class="p-6 space-y-4">
+        <div>
+          <label for="newMemberName" class="block text-xs font-medium text-muted mb-1.5">Member name</label>
+          <input
+            id="newMemberName"
+            type="text"
+            placeholder="e.g. Sam"
+            v-model="memberName"
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl bg-paper border border-hairline text-sm text-ink focus:outline-none focus:border-sage"
+          />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button
+            type="button"
+            @click="emit('closeForm')"
+            class="px-4 py-2 rounded-xl text-sm font-medium text-muted hover:bg-stone cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="px-4 py-2 rounded-xl text-sm font-medium bg-sage text-white hover:bg-[#415a38] cursor-pointer"
+          >
+            Add to room
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </template>
-
-<style scoped>
-#form-overlay {
-  position: fixed;
-  width: 100%;
-  height: 100%;
-  z-index: 5;
-  pointer-events: none;
-  visibility: hidden;
-}
-
-#form-overlay.isFormVisible {
-  pointer-events: auto;
-  visibility: visible;
-}
-
-#form-overlay.isFormVisible #form {
-  opacity: 1;
-}
-
-#form-background {
-  position: absolute;
-  background-color: black;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  transition:
-    opacity 0.18s ease-in-out,
-    visibility 0.18s,
-    color 0.18s ease-in-out;
-}
-
-#form-overlay.isFormVisible #form-background {
-  opacity: 0.7;
-}
-
-#form {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
-  padding: 2.5rem;
-  border-radius: 0.5rem;
-  background-color: #f0f4f2;
-  max-width: 40%;
-  box-shadow: 0 2px 10px hsla(0, 0%, 0%, 0.4);
-  opacity: 0;
-  transition:
-    opacity 0.18s ease-in-out,
-    visibility 0.18s;
-}
-input {
-  background-color: #e2e8e4;
-  border-radius: 0.3rem;
-  border: none;
-  padding: 0.5rem;
-}
-button {
-  background-color: #7b9669;
-  border-radius: 1rem;
-  padding: 0.3rem;
-  border: none;
-  transition: transform 0.1s ease-in-out;
-  font-weight: bold;
-  font-size: 0.8rem;
-  width: 50%;
-  align-self: center;
-}
-button:hover {
-  transform: scale(1.1);
-}
-</style>

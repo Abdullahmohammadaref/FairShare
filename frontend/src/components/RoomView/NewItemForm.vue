@@ -1,15 +1,15 @@
 <script setup>
 import { ref } from 'vue'
-import { supabase } from '@utils/supabase'
+import { supabase } from '../../../utils/supabase'
 
-defineProps({
+const props = defineProps({
   isFormVisible: {
     type: Boolean,
     required: true,
   },
   memberId: {
-    type: Number,
-    required: true,
+    type: [Number, String],
+    default: null,
   },
   members: {
     type: Array,
@@ -17,33 +17,33 @@ defineProps({
   },
 })
 
+const emit = defineEmits(['closeForm', 'notify'])
 const itemName = ref('')
 const itemPrice = ref(null)
 
-// Adds an item in the database for the current member
-const addItem = async (memberId, members) => {
+const addItem = async () => {
   try {
     const { data, error: itemError } = await supabase
       .from('Items')
-      .insert({ name: itemName.value, price: itemPrice.value, payer_id: memberId })
+      .insert({ name: itemName.value.trim(), price: itemPrice.value, payer_id: props.memberId })
       .select()
 
-    if (itemError) {
-      throw itemError
-    }
-    for (const member of members) {
+    if (itemError) throw itemError
+
+    for (const member of props.members) {
       const { error: consumptionError } = await supabase
         .from('ItemConsumptions')
         .insert({ item_id: data[0].id, member_id: member.id, proportion: 0 })
         .select()
 
-      if (consumptionError) {
-        throw consumptionError
-      }
+      if (consumptionError) throw consumptionError
     }
 
+    const addedName = itemName.value.trim()
     itemName.value = ''
     itemPrice.value = null
+    emit('closeForm')
+    emit('notify', `Added ${addedName}`)
   } catch (error) {
     alert(error.message)
   }
@@ -51,89 +51,63 @@ const addItem = async (memberId, members) => {
 </script>
 
 <template>
-  <div id="form-overlay" :class="{ isFormVisible: isFormVisible }">
-    <div id="form-background" @click="$emit('closeForm')"></div>
-    <form id="form" @submit.prevent="addItem(memberId, members)">
-      <h1>New item</h1>
-      <input type="text" placeholder="Name" v-model="itemName" required />
-      <input type="number" placeholder="Price" v-model="itemPrice" min="0" step="0.01" required />
-      <button type="submit">Submit</button>
-    </form>
+  <div
+    v-if="isFormVisible"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4"
+  >
+    <div class="fixed inset-0 bg-ink/45" @click="emit('closeForm')"></div>
+    <div class="relative z-10 w-full max-w-md bg-surface rounded-2xl border border-hairline shadow-xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-hairline flex items-center justify-between">
+        <h3 class="font-serif text-xl font-semibold text-ink">Add expense item</h3>
+        <button
+          type="button"
+          @click="emit('closeForm')"
+          class="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-stone cursor-pointer"
+        >
+          ✕
+        </button>
+      </div>
+      <form @submit.prevent="addItem" class="p-6 space-y-4">
+        <div>
+          <label for="newItemName" class="block text-xs font-medium text-muted mb-1.5">Description</label>
+          <input
+            id="newItemName"
+            type="text"
+            placeholder="e.g. Ferry tickets"
+            v-model="itemName"
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl bg-paper border border-hairline text-sm text-ink focus:outline-none focus:border-sage"
+          />
+        </div>
+        <div>
+          <label for="newItemPrice" class="block text-xs font-medium text-muted mb-1.5">Amount (€)</label>
+          <input
+            id="newItemPrice"
+            type="number"
+            placeholder="48.00"
+            v-model="itemPrice"
+            min="0"
+            step="0.01"
+            required
+            class="w-full px-3.5 py-2.5 rounded-xl bg-paper border border-hairline text-sm text-ink tabular-nums focus:outline-none focus:border-sage"
+          />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button
+            type="button"
+            @click="emit('closeForm')"
+            class="px-4 py-2 rounded-xl text-sm font-medium text-muted hover:bg-stone cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="px-4 py-2 rounded-xl text-sm font-medium bg-sage text-white hover:bg-[#415a38] cursor-pointer"
+          >
+            Save item
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </template>
-
-<style scoped>
-#form-overlay {
-  position: fixed;
-  width: 100%;
-  height: 100%;
-  z-index: 5;
-  pointer-events: none;
-  visibility: hidden;
-}
-
-#form-overlay.isFormVisible {
-  pointer-events: auto;
-  visibility: visible;
-}
-
-#form-overlay.isFormVisible #form {
-  opacity: 1;
-}
-
-#form-background {
-  position: absolute;
-  background-color: black;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  transition:
-    opacity 0.18s ease-in-out,
-    visibility 0.18s,
-    color 0.18s ease-in-out;
-}
-
-#form-overlay.isFormVisible #form-background {
-  opacity: 0.7;
-}
-
-#form {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: flex;
-  flex-direction: column;
-  gap: 1.1rem;
-  padding: 2.5rem;
-  border-radius: 0.5rem;
-  background-color: #f0f4f2;
-  max-width: 40%;
-  box-shadow: 0 2px 10px hsla(0, 0%, 0%, 0.4);
-  opacity: 0;
-  transition:
-    opacity 0.18s ease-in-out,
-    visibility 0.18s;
-}
-
-input {
-  background-color: #e2e8e4;
-  border-radius: 0.3rem;
-  border: none;
-  padding: 0.5rem;
-}
-button {
-  background-color: #7b9669;
-  border-radius: 1rem;
-  padding: 0.3rem;
-  border: none;
-  transition: transform 0.1s ease-in-out;
-  font-weight: bold;
-  font-size: 0.8rem;
-  width: 50%;
-  align-self: center;
-}
-button:hover {
-  transform: scale(1.1);
-}
-</style>

@@ -1,16 +1,62 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-serif: "Newsreader", Georgia, serif;
+
+  --color-paper: #f5f6f3;
+  --color-surface: #ffffff;
+  --color-stone: #eceee9;
+  --color-ink: #171b18;
+  --color-muted: #5d665f;
+  --color-hairline: #dfe3dc;
+  --color-sage: #4e6b44;
+  --color-sageSoft: #e8efe5;
+  --color-debt: #9e2a2b;
+  --color-debtSoft: #fdf1f1;
+  --color-credit: #2d6a4f;
+  --color-creditSoft: #eaf4ef;
+}
+
 #app {
-  height: 100%;
+  min-height: 100%;
 }
 
 html,
 body {
-  height: 100%;
-  background: #e2e8e4;
-  color: black;
-  font-family: 'poppins', sans-serif;
+  min-height: 100%;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
 }
 
-* {
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.accordion-content {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.accordion-item.collapsed .accordion-content {
+  grid-template-rows: 0fr;
+}
+.accordion-inner {
+  overflow: hidden;
+}
+.accordion-item.collapsed .chevron-icon {
+  transform: rotate(-90deg);
+}
+.chevron-icon {
+  transition: transform 0.2s ease;
+}
+
+input[type='number'].no-spinner::-webkit-outer-spin-button,
+input[type='number'].no-spinner::-webkit-inner-spin-button {
+  -webkit-appearance: none;
   margin: 0;
-  padding: 0;
+}
+input[type='number'].no-spinner {
+  -moz-appearance: textfield;
 }

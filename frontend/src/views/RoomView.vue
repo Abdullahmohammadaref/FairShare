@@ -1,11 +1,10 @@
 <script setup>
-import { supabase } from '@utils/supabase'
-import NewMemberForm from '@src/components/RoomView/NewMemberForm.vue'
-import NewItemForm from '@src/components/RoomView/NewItemForm.vue'
-import { ref } from 'vue'
-import { onMounted, onUnmounted, computed } from 'vue'
+import { supabase } from '../../utils/supabase'
+import NewMemberForm from '../components/RoomView/NewMemberForm.vue'
+import NewItemForm from '../components/RoomView/NewItemForm.vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { generateTransferPlan } from '@utils/transferPlanAlgorithm.js'
+import { generateTransferPlan } from '../../utils/transferPlanAlgorithm.js'
 
 const route = useRoute()
 
@@ -16,10 +15,22 @@ let itemsConsumptionsChannel
 const isAddMemberFormVisible = ref(false)
 const isAddItemFormVisible = ref(false)
 const addItemFormMember = ref(null)
+const collapsedMembers = ref({})
+const copiedUrl = ref(false)
+const toastMessage = ref('')
+let toastTimer
 
 const members = ref([])
 const items = ref([])
 const itemConsumptions = ref([])
+
+const showToast = (msg) => {
+  toastMessage.value = msg
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toastMessage.value = ''
+  }, 2000)
+}
 
 const toggleAddMemberForm = () => {
   isAddMemberFormVisible.value = !isAddMemberFormVisible.value
@@ -28,160 +39,113 @@ const toggleAddItemForm = (memberId = null) => {
   isAddItemFormVisible.value = !isAddItemFormVisible.value
   addItemFormMember.value = memberId
 }
+const toggleCollapse = (memberId) => {
+  collapsedMembers.value[memberId] = !collapsedMembers.value[memberId]
+}
+
+const copyRoomUrl = async () => {
+  const url = window.location.href
+  try {
+    await navigator.clipboard.writeText(url)
+  } catch {
+    const input = document.createElement('input')
+    input.value = url
+    document.body.appendChild(input)
+    input.select()
+    document.execCommand('copy')
+    document.body.removeChild(input)
+  }
+  copiedUrl.value = true
+  showToast('Room URL copied')
+  setTimeout(() => {
+    copiedUrl.value = false
+  }, 1800)
+}
+
+const formatEuro = (val) => {
+  const n = Number(val) || 0
+  return `${n < 0 ? '-' : ''}€${Math.abs(n).toFixed(2)}`
+}
+
+const getInitials = (name = '') =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('') || '?'
 
 onMounted(async () => {
-  // Populate room members list from the database when the component is first loaded
   try {
     const { data, error } = await supabase
       .from('Members')
       .select()
       .eq('room_id', route.params.roomId)
       .order('name', { ascending: true })
-
-    if (error) {
-      throw error
-    }
+    if (error) throw error
     members.value = data.map((member) => ({ ...member, items: [] }))
   } catch (error) {
     alert(error.message)
   }
-  // Populate members items list from the database when the component is first loaded
+
   try {
     const { data, error } = await supabase
       .from('Items')
       .select()
-      .in(
-        'payer_id',
-        members.value.map((member) => member.id),
-      )
+      .in('payer_id', members.value.map((m) => m.id))
       .order('name', { ascending: true })
-
-    if (error) {
-      throw error
-    }
+    if (error) throw error
     items.value = data
   } catch (error) {
     alert(error.message)
   }
-  // Populate items itemConsumptions list from the database when the component is first loaded
+
   try {
     const { data, error } = await supabase
       .from('ItemConsumptions')
       .select()
-      .in(
-        'item_id',
-        items.value.map((item) => item.id),
-      )
+      .in('item_id', items.value.map((i) => i.id))
       .order('proportion', { ascending: true })
-
-    if (error) {
-      throw error
-    }
+    if (error) throw error
     itemConsumptions.value = data
   } catch (error) {
     alert(error.message)
   }
 
-  // Creating a channel using supabase that always gets updates form the members table in real time
   membersChannel = supabase
     .channel(`room:${route.params.roomId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'Members',
-        filter: `room_id=eq.${route.params.roomId}`,
-      },
-      (payload) => {
-        if (payload.eventType === 'INSERT') {
-          members.value.push(payload.new)
-        } else if (payload.eventType === 'UPDATE') {
-          members.value = members.value.map((member) => {
-            if (member.id === payload.new.id) {
-              return payload.new
-            }
-            return member
-          })
-        } else if (payload.eventType === 'DELETE') {
-          members.value = members.value.filter((member) => member.id !== payload.old.id)
-        }
-      },
-    )
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'Members', filter: `room_id=eq.${route.params.roomId}` }, (payload) => {
+      if (payload.eventType === 'INSERT') members.value.push(payload.new)
+      else if (payload.eventType === 'UPDATE') members.value = members.value.map((m) => (m.id === payload.new.id ? payload.new : m))
+      else if (payload.eventType === 'DELETE') members.value = members.value.filter((m) => m.id !== payload.old.id)
+    })
     .subscribe()
 
-  // Creating a channel using supabase that always gets updates form the items table in real time
   itemsChannel = supabase
     .channel(`room:${route.params.roomId}:membersItems`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'Items',
-        filter: `room_id=eq.${route.params.roomId}`,
-      },
-      (payload) => {
-        if (payload.eventType === 'INSERT') {
-          items.value.push(payload.new)
-        } else if (payload.eventType === 'UPDATE') {
-          items.value = items.value.map((item) => {
-            if (item.id === payload.new.id) {
-              return payload.new
-            }
-            return item
-          })
-        } else if (payload.eventType === 'DELETE') {
-          items.value = items.value.filter((item) => item.id !== payload.old.id)
-        }
-      },
-    )
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'Items', filter: `room_id=eq.${route.params.roomId}` }, (payload) => {
+      if (payload.eventType === 'INSERT') items.value.push(payload.new)
+      else if (payload.eventType === 'UPDATE') items.value = items.value.map((i) => (i.id === payload.new.id ? payload.new : i))
+      else if (payload.eventType === 'DELETE') items.value = items.value.filter((i) => i.id !== payload.old.id)
+    })
     .subscribe()
 
-  // Creating a channel using supabase that always gets updates form the ItemConsumptions table in real time
   itemsConsumptionsChannel = supabase
     .channel(`room:${route.params.roomId}:itemsConsumptions`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'ItemConsumptions',
-        filter: `room_id=eq.${route.params.roomId}`,
-      },
-      (payload) => {
-        if (payload.eventType === 'INSERT') {
-          itemConsumptions.value.push(payload.new)
-        } else if (payload.eventType === 'UPDATE') {
-          itemConsumptions.value = itemConsumptions.value.map((itemConsumption) => {
-            if (itemConsumption.id === payload.new.id) {
-              return payload.new
-            }
-            return itemConsumption
-          })
-        } else if (payload.eventType === 'DELETE') {
-          itemConsumptions.value = itemConsumptions.value.filter(
-            (itemConsumption) => itemConsumption.id !== payload.old.id,
-          )
-        }
-      },
-    )
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'ItemConsumptions', filter: `room_id=eq.${route.params.roomId}` }, (payload) => {
+      if (payload.eventType === 'INSERT') itemConsumptions.value.push(payload.new)
+      else if (payload.eventType === 'UPDATE') itemConsumptions.value = itemConsumptions.value.map((c) => (c.id === payload.new.id ? payload.new : c))
+      else if (payload.eventType === 'DELETE') itemConsumptions.value = itemConsumptions.value.filter((c) => c.id !== payload.old.id)
+    })
     .subscribe()
 })
 
 onUnmounted(() => {
-  if (membersChannel) {
-    supabase.removeChannel(membersChannel)
-  }
-  if (itemsChannel) {
-    supabase.removeChannel(itemsChannel)
-  }
-  if (itemsConsumptionsChannel) {
-    supabase.removeChannel(itemsConsumptionsChannel)
-  }
+  if (membersChannel) supabase.removeChannel(membersChannel)
+  if (itemsChannel) supabase.removeChannel(itemsChannel)
+  if (itemsConsumptionsChannel) supabase.removeChannel(itemsConsumptionsChannel)
 })
 
-// Always update this variable to store members, items, and items consumptions
 const membersItems = computed(() => {
   const updatedMembers = members.value.map((member) => {
     let totalMoneySpent = 0
@@ -189,144 +153,92 @@ const membersItems = computed(() => {
     let moneyOwnedOrNeeded = 0
 
     const filteredMemberItems = items.value.filter((item) => item.payer_id === member.id)
-
     const memberItems = filteredMemberItems.map((memberItem) => {
-      const itemConsumptionProportionsSum = ref(0)
-
-      const filteredMemberItemConsumptions = itemConsumptions.value.filter(
-        (itemConsumption) => itemConsumption.item_id === memberItem.id,
-      )
-
-      filteredMemberItemConsumptions.forEach((itemConsumption) => {
-        itemConsumptionProportionsSum.value += itemConsumption.proportion
+      const filteredMemberItemConsumptions = itemConsumptions.value.filter((c) => c.item_id === memberItem.id)
+      const itemConsumptionProportionsSum = filteredMemberItemConsumptions.reduce((acc, c) => acc + Number(c.proportion || 0), 0)
+      const memberItemConsumptions = filteredMemberItemConsumptions.map((c) => {
+        const valueConsumed =
+          itemConsumptionProportionsSum > 0
+            ? parseFloat(((Number(c.proportion || 0) / itemConsumptionProportionsSum) * memberItem.price).toFixed(2))
+            : 0
+        return { ...c, valueConsumed }
       })
-
-      const memberItemConsumptions = filteredMemberItemConsumptions.map((memberItemConsumption) => {
-        let valueConsumed = 0
-        if (itemConsumptionProportionsSum.value > 0) {
-          valueConsumed = parseFloat(
-            (
-              (memberItemConsumption.proportion / itemConsumptionProportionsSum.value) *
-              memberItem.price
-            ).toFixed(2),
-          )
-        }
-        return { ...memberItemConsumption, valueConsumed }
-      })
-
       return { ...memberItem, memberItemConsumptions, itemConsumptionProportionsSum }
     })
 
-    memberItems.forEach((memberItem) => {
-      totalMoneySpent += memberItem.price
+    memberItems.forEach((it) => {
+      totalMoneySpent += Number(it.price || 0)
     })
 
     return { ...member, memberItems, totalMoneySpent, totalValueConsumed, moneyOwnedOrNeeded }
   })
 
-  const consumptions = []
+  const consumptions = updatedMembers.flatMap((m) => m.memberItems.map((it) => it.memberItemConsumptions))
   for (const member of updatedMembers) {
-    for (const memberItem of member.memberItems) {
-      consumptions.push(memberItem.memberItemConsumptions)
-    }
-  }
-
-  for (const member of updatedMembers) {
-    for (const itemConsumptions of consumptions) {
-      const memberConsumptions = itemConsumptions.filter(
-        (consumption) => consumption.member_id === member.id,
-      )
-
-      for (const consumption of memberConsumptions) {
-        member.totalValueConsumed += consumption.valueConsumed
+    for (const list of consumptions) {
+      for (const c of list.filter((x) => x.member_id === member.id)) {
+        member.totalValueConsumed += c.valueConsumed
       }
     }
-    member.moneyOwnedOrNeeded = parseFloat(
-      (member.totalMoneySpent - member.totalValueConsumed).toFixed(2),
-    )
+    member.moneyOwnedOrNeeded = parseFloat((member.totalMoneySpent - member.totalValueConsumed).toFixed(2))
   }
 
-  const transferPlan = generateTransferPlan(updatedMembers)
-
-  return { updatedMembers, transferPlan }
+  return { updatedMembers, transferPlan: generateTransferPlan(updatedMembers) }
 })
 
-const updateConsumptionProportion = async (itemConsumption) => {
+const updateConsumptionProportion = async (c) => {
   try {
-    const { error } = await supabase
-      .from('ItemConsumptions')
-      .update({ proportion: itemConsumption.proportion })
-      .eq('id', itemConsumption.id)
-      .select()
-    if (error) {
-      throw error
-    }
+    const proportion = Number(c.proportion)
+    c.proportion = Number.isFinite(proportion) ? Math.max(0, proportion) : 0
+    const { error } = await supabase.from('ItemConsumptions').update({ proportion: c.proportion }).eq('id', c.id).select()
+    if (error) throw error
   } catch (error) {
     alert(error.message)
   }
+}
+const adjustConsumptionProportion = (consumption, amount) => {
+  const currentProportion = Number(consumption.proportion) || 0
+  consumption.proportion = Number(Math.max(0, currentProportion + amount).toFixed(2))
+  updateConsumptionProportion(consumption)
 }
 const updateMemberName = async (member) => {
   try {
-    const { error } = await supabase
-      .from('Members')
-      .update({ name: member.name })
-      .eq('id', member.id)
-      .select()
-    if (error) {
-      throw error
-    }
+    const { error } = await supabase.from('Members').update({ name: member.name }).eq('id', member.id).select()
+    if (error) throw error
   } catch (error) {
     alert(error.message)
   }
 }
-
 const deleteMember = async (member) => {
   try {
     const { error } = await supabase.from('Members').delete().eq('id', member.id)
-    if (error) {
-      throw error
-    }
+    if (error) throw error
+    showToast('Member removed')
   } catch (error) {
     alert(error.message)
   }
 }
-
-const updateMemberItemName = async (memberItem) => {
+const updateMemberItemName = async (item) => {
   try {
-    const { error } = await supabase
-      .from('Items')
-      .update({ name: memberItem.name })
-      .eq('id', memberItem.id)
-      .select()
-    if (error) {
-      throw error
-    }
+    const { error } = await supabase.from('Items').update({ name: item.name }).eq('id', item.id).select()
+    if (error) throw error
   } catch (error) {
     alert(error.message)
   }
 }
-
-const updateMemberItemPrice = async (memberItem) => {
+const updateMemberItemPrice = async (item) => {
   try {
-    const { error } = await supabase
-      .from('Items')
-      .update({ price: memberItem.price })
-      .eq('id', memberItem.id)
-      .select()
-    if (error) {
-      throw error
-    }
+    const { error } = await supabase.from('Items').update({ price: item.price }).eq('id', item.id).select()
+    if (error) throw error
   } catch (error) {
     alert(error.message)
   }
 }
-
-const deleteMemberItem = async (memberItem) => {
+const deleteMemberItem = async (item) => {
   try {
-    const { error } = await supabase.from('Items').delete().eq('id', memberItem.id)
-    if (error) {
-      throw error
-    }
+    const { error } = await supabase.from('Items').delete().eq('id', item.id)
+    if (error) throw error
+    showToast('Expense removed')
   } catch (error) {
     alert(error.message)
   }
@@ -336,310 +248,246 @@ const deleteMemberItem = async (memberItem) => {
 <template>
   <NewMemberForm
     @closeForm="toggleAddMemberForm"
+    @notify="showToast"
     :isFormVisible="isAddMemberFormVisible"
     :membersItems="membersItems.updatedMembers"
   />
   <NewItemForm
     @closeForm="toggleAddItemForm"
+    @notify="showToast"
     :isFormVisible="isAddItemFormVisible"
     :memberId="addItemFormMember"
     :members="members"
   />
-  <main>
-    <header>
-      <h1>FairShare</h1>
-      <button type="button" @click="toggleAddMemberForm">
-        <img src="../assets/images/add.svg" alt="add" />
-        <span>Add Member</span>
-      </button>
+
+  <div class="min-h-screen flex flex-col bg-paper text-ink">
+    <header class="sticky top-0 z-30 bg-surface/90 backdrop-blur-md border-b border-hairline">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+        <span class="font-serif text-xl font-semibold tracking-tight text-ink">FairShare</span>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            @click="toggleAddMemberForm"
+            class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-sage text-white hover:bg-[#415a38] transition inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>+ Add Member</span>
+          </button>
+          <button
+            type="button"
+            @click="copyRoomUrl"
+            class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-surface text-ink hover:bg-stone border border-hairline transition inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>{{ copiedUrl ? 'Copied' : 'Copy Room URL' }}</span>
+          </button>
+        </div>
+      </div>
     </header>
 
-    <div id="body">
-      <section id="membersSection">
-        <h2>Members and expenses</h2>
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <section class="lg:col-span-7 xl:col-span-8 space-y-4">
+          <h1 class="font-serif text-2xl font-semibold tracking-tight text-ink">Members & expenses</h1>
 
-        <form id="membersForm" @submit.prevent>
-          <ul>
-            <li id="member" v-for="member in membersItems.updatedMembers" :key="member.id">
-              <div class="row">
-                <input
-                  id="memberNameField"
-                  class="nameField"
-                  @change="updateMemberName(member)"
-                  type="text"
-                  v-model="member.name"
-                  required
-                />
-                <p id="moneyOwnedOrNeededSmallerThanZero" v-if="member.moneyOwnedOrNeeded < 0">
-                  €{{ member.moneyOwnedOrNeeded }}
-                </p>
-                <p id="moneyOwnedOrNeededGraterThanZero" v-if="member.moneyOwnedOrNeeded > 0">
-                  €{{ member.moneyOwnedOrNeeded }}
-                </p>
-                <p id="moneyOwnedOrNeededEqualToZero" v-if="member.moneyOwnedOrNeeded === 0">
-                  €{{ member.moneyOwnedOrNeeded }}
-                </p>
-                <button type="button" @click="toggleAddItemForm(member.id)">Add Item</button>
-                <button type="button" @click="deleteMember(member)">
-                  <img src="../assets/images/trash.svg" alt="delete" />
+          <div class="space-y-3.5">
+            <article
+              v-for="member in membersItems.updatedMembers"
+              :key="member.id"
+              :class="['accordion-item bg-surface rounded-2xl border border-hairline overflow-hidden', { collapsed: collapsedMembers[member.id] }]"
+            >
+              <div class="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 bg-surface">
+                <button type="button" @click="toggleCollapse(member.id)" class="flex items-center gap-3 text-left min-w-0 flex-1 cursor-pointer">
+                  <span class="chevron-icon text-xs text-muted">▾</span>
+                  <div class="w-8 h-8 rounded-full bg-sageSoft text-sage border border-sage/20 flex items-center justify-center text-xs font-semibold shrink-0">
+                    {{ getInitials(member.name) }}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <input
+                      @click.stop
+                      @change="updateMemberName(member)"
+                      type="text"
+                      v-model="member.name"
+                      required
+                      class="font-semibold text-sm text-ink bg-transparent hover:bg-paper focus:bg-paper px-1.5 py-0.5 rounded border border-transparent focus:border-sage focus:outline-none w-full max-w-[180px]"
+                    />
+                    <div class="text-xs text-muted tabular-nums px-1.5">
+                      Paid {{ formatEuro(member.totalMoneySpent) }} · Consumed {{ formatEuro(member.totalValueConsumed) }}
+                    </div>
+                  </div>
                 </button>
+
+                <div class="flex items-center gap-2 shrink-0">
+                  <span
+                    :class="[
+                      'px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums border',
+                      member.moneyOwnedOrNeeded > 0
+                        ? 'bg-creditSoft text-credit border-credit/20'
+                        : member.moneyOwnedOrNeeded < 0
+                          ? 'bg-debtSoft text-debt border-debt/20'
+                          : 'bg-stone text-muted border-hairline',
+                    ]"
+                  >
+                    {{ member.moneyOwnedOrNeeded > 0 ? `+${formatEuro(member.moneyOwnedOrNeeded)}` : formatEuro(member.moneyOwnedOrNeeded) }}
+                  </span>
+                  <button
+                    type="button"
+                    @click="toggleAddItemForm(member.id)"
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-stone text-ink hover:bg-sageSoft hover:text-sage border border-hairline transition cursor-pointer"
+                  >
+                    + Item
+                  </button>
+                  <button
+                    type="button"
+                    @click="deleteMember(member)"
+                    class="p-1.5 rounded-lg text-muted hover:text-debt hover:bg-debtSoft transition cursor-pointer"
+                    title="Remove member"
+                  >
+                    <img src="../assets/images/trash.svg" alt="delete" class="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
-              <form id="memberItemsForm" @submit.prevent>
-                <ul>
-                  <li v-for="memberItem in member.memberItems" :key="memberItem.id">
-                    <div class="row">
-                      <input
-                        id="memberItemNameField"
-                        class="nameField"
-                        @change="updateMemberItemName(memberItem)"
-                        type="text"
-                        v-model="memberItem.name"
-                        required
-                      />
-                      €<input
-                        id="memberItemPriceField"
-                        class="priceField"
-                        @change="updateMemberItemPrice(memberItem)"
-                        type="number"
-                        v-model="memberItem.price"
-                        step="0.01"
-                        min="0"
-                        required
-                      />
-                      <button type="button" @click="deleteMemberItem(memberItem)">
-                        <img src="../assets/images/trash.svg" alt="delete" />
-                      </button>
-                    </div>
+              <div class="accordion-content border-t border-hairline/70">
+                <div class="accordion-inner">
+                  <div class="p-4 sm:p-5 space-y-3 bg-paper/45">
+                    <div v-for="memberItem in member.memberItems" :key="memberItem.id" class="bg-surface rounded-xl border border-hairline p-3.5 space-y-3">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <input
+                          @change="updateMemberItemName(memberItem)"
+                          type="text"
+                          v-model="memberItem.name"
+                          required
+                          class="flex-1 min-w-[140px] text-sm font-medium text-ink bg-transparent hover:bg-paper focus:bg-paper px-2 py-1 rounded-lg border border-transparent focus:border-sage focus:outline-none"
+                        />
+                        <div class="flex items-center gap-1.5">
+                          <div class="flex items-center rounded-lg border border-hairline bg-paper px-2 py-1">
+                            <span class="text-xs text-muted mr-1">€</span>
+                            <input
+                              @change="updateMemberItemPrice(memberItem)"
+                              type="number"
+                              v-model="memberItem.price"
+                              step="0.01"
+                              min="0"
+                              required
+                              class="no-spinner w-16 text-right text-sm font-semibold tabular-nums text-ink bg-transparent focus:outline-none"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            @click="deleteMemberItem(memberItem)"
+                            class="p-1.5 rounded-lg text-muted hover:text-debt hover:bg-debtSoft transition cursor-pointer"
+                            title="Delete item"
+                          >
+                            <img src="../assets/images/trash.svg" alt="delete" class="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
 
-                    <form id="memberItemConsumptionsForm" @submit.prevent>
-                      <ul>
-                        <li
+                      <div class="space-y-1.5 pt-1 border-t border-hairline/60">
+                        <div
                           v-for="itemConsumption in memberItem.memberItemConsumptions"
                           :key="itemConsumption.id"
+                          class="grid grid-cols-12 items-center gap-2 text-xs"
                         >
-                          <div class="row">
-                            <label :for="itemConsumption.member_id"
-                              >{{
-                                members.find(
-                                  (memberInMembers) =>
-                                    memberInMembers.id === itemConsumption.member_id,
-                                )?.name
-                              }}:</label
-                            >
+                          <label :for="itemConsumption.member_id" class="col-span-3 sm:col-span-2 text-muted font-medium truncate">
+                            {{ members.find((m) => m.id === itemConsumption.member_id)?.name }}
+                          </label>
+                          <div class="col-span-2 sm:col-span-5 flex items-center gap-2">
+                            <div class="flex-1 h-1.5 rounded-full bg-stone overflow-hidden">
+                              <div
+                                class="h-full bg-sage rounded-full transition-all duration-200"
+                                :style="{
+                                  width: `${memberItem.itemConsumptionProportionsSum > 0 ? (itemConsumption.proportion / memberItem.itemConsumptionProportionsSum) * 100 : 0}%`,
+                                }"
+                              ></div>
+                            </div>
+                            <span class="text-[11px] text-muted tabular-nums w-10 text-right shrink-0">
+                              {{ itemConsumption.proportion }}/{{ memberItem.itemConsumptionProportionsSum }}
+                            </span>
+                          </div>
+                          <div class="col-span-5 sm:col-span-3 flex items-center justify-end gap-1">
                             <input
-                              class="priceField"
                               :id="itemConsumption.member_id"
                               @change="updateConsumptionProportion(itemConsumption)"
                               type="number"
                               v-model="itemConsumption.proportion"
-                              :value="itemConsumption.proportion"
                               step="0.01"
                               min="0"
                               required
+                              class="no-spinner w-10 text-center py-0.5 rounded-md border border-hairline bg-paper text-ink tabular-nums focus:border-sage focus:outline-none"
                             />
-                            <p id="proportionSum">
-                              / {{ memberItem.itemConsumptionProportionsSum }}
-                            </p>
-                            <p id="valueConsumed">€{{ itemConsumption.valueConsumed }}</p>
+                            <button
+                              type="button"
+                              @click="adjustConsumptionProportion(itemConsumption, 1)"
+                              :aria-label="`Increase ${members.find((m) => m.id === itemConsumption.member_id)?.name || 'member'} proportion`"
+                              class="w-6 h-6 shrink-0 rounded-md border border-hairline bg-paper text-ink hover:bg-sageSoft hover:text-sage focus:outline-none focus:ring-2 focus:ring-sage/40 cursor-pointer"
+                            >
+                              +
+                            </button>
+                            <button
+                              type="button"
+                              @click="adjustConsumptionProportion(itemConsumption, -1)"
+                              :aria-label="`Decrease ${members.find((m) => m.id === itemConsumption.member_id)?.name || 'member'} proportion`"
+                              :disabled="Number(itemConsumption.proportion) <= 0"
+                              class="w-6 h-6 shrink-0 rounded-md border border-hairline bg-paper text-ink hover:bg-sageSoft hover:text-sage focus:outline-none focus:ring-2 focus:ring-sage/40 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              −
+                            </button>
                           </div>
-                        </li>
-                      </ul>
-                    </form>
-                  </li>
-                </ul>
-              </form>
-            </li>
-          </ul>
-        </form>
-      </section>
+                          <span class="col-span-2 text-right font-semibold tabular-nums text-ink">
+                            {{ formatEuro(itemConsumption.valueConsumed) }}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
 
-      <section id="planSection">
-        <h2>Payment plan</h2>
-        <ul>
-          <li
-            id="planItem"
-            v-for="transfer in membersItems.transferPlan"
-            :key="`${transfer.payer.id} - ${transfer.reciver.id}`"
-          >
-            <p id="payer">{{ transfer.payer.name }}</p>
-            send
-            <p id="amount">€{{ transfer.amount }}</p>
-            to
-            <p id="reciver">{{ transfer.reciver.name }}</p>
-          </li>
-        </ul>
-      </section>
+        <aside class="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-24">
+          <div class="bg-surface rounded-2xl border border-hairline overflow-hidden">
+            <div class="px-5 py-4 border-b border-hairline flex items-center justify-between">
+              <h2 class="font-serif text-xl font-semibold text-ink">Payment plan</h2>
+              <span v-if="membersItems.transferPlan.length === 0" class="text-xs font-medium px-2.5 py-1 rounded-full bg-creditSoft text-credit">
+                All settled
+              </span>
+            </div>
+
+            <div class="p-4 space-y-2.5">
+              <div
+                v-for="(transfer, idx) in membersItems.transferPlan"
+                :key="`${transfer.payer.id}-${transfer.reciver.id}`"
+                class="flex items-center justify-between gap-3 p-3.5 rounded-xl bg-paper border border-hairline"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-5 h-5 rounded-full bg-surface border border-hairline text-[11px] font-semibold text-muted flex items-center justify-center tabular-nums shrink-0">
+                    {{ idx + 1 }}
+                  </span>
+                  <div class="flex items-center gap-1.5 text-sm min-w-0">
+                    <span class="font-semibold text-debt truncate">{{ transfer.payer.name }}</span>
+                    <span class="text-muted">→</span>
+                    <span class="font-semibold text-credit truncate">{{ transfer.reciver.name }}</span>
+                  </div>
+                </div>
+                <span class="px-2.5 py-1 rounded-lg bg-surface border border-hairline text-sm font-semibold tabular-nums text-ink shrink-0">
+                  {{ formatEuro(transfer.amount) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <div
+      v-if="toastMessage"
+      class="fixed bottom-5 right-5 z-50 bg-ink text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2"
+    >
+      <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+      <span>{{ toastMessage }}</span>
     </div>
-  </main>
+  </div>
 </template>
-
-<style scoped>
-main {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-header {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-around;
-  background-color: #f0f4f2;
-  border-radius: 0.7rem;
-  width: 100%;
-}
-
-#body {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  justify-content: center;
-
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-  padding: 0 2rem;
-}
-
-#membersSection {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-#planSection {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-
-button {
-  background-color: #7b9669;
-  border-radius: 1rem;
-  border: none;
-  width: auto;
-  padding: 0.5rem 0.6rem;
-  font-weight: bold;
-  font-size: 0.8rem;
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  transition: transform 0.1s ease-in-out;
-}
-button:hover {
-  transform: scale(1.1);
-}
-
-input {
-  background-color: #e2e8e4;
-  border: hsla(0, 0%, 0%, 0.1) 1px solid;
-  border-radius: 0.3rem;
-  padding: 0.5rem;
-  height: 2rem;
-  box-sizing: border-box;
-}
-
-li {
-  display: flex;
-  flex-direction: column;
-
-  gap: 1rem;
-  margin: 1rem;
-  border: hsla(0, 0%, 0%, 0.1) 1px solid;
-
-  background-color: #f0f4f2;
-  border-radius: 0.7rem;
-}
-h2 {
-  margin: 1rem;
-}
-
-#planItem {
-  display: flex;
-  flex-direction: row;
-  padding: 1rem;
-}
-
-section {
-  display: flex;
-  justify-content: center;
-  width: 100%;
-}
-
-.row {
-  display: flex;
-  gap: 0.6rem;
-
-  padding: 0.5rem;
-  background-color: #e2e8e4;
-  border-radius: 0.7rem;
-}
-
-#member {
-  margin: 0;
-}
-
-#valueConsumed {
-  background-color: #7b9669;
-  border-radius: 0.7rem;
-  padding: 0.2rem 0.6rem 0.2rem 0.6rem;
-}
-#proportionSum {
-  color: hsla(0, 0%, 50%, 0.5);
-  background-color: #e2e8e4;
-}
-#moneyOwnedOrNeededSmallerThanZero {
-  background-color: #991b1b;
-  border-radius: 0.7rem;
-  padding: 0.3rem 0.7rem 0.3rem 0.7rem;
-}
-#moneyOwnedOrNeededGraterThanZero {
-  background-color: #7b9669;
-  border-radius: 0.7rem;
-  padding: 0.3rem 0.7rem 0.3rem 0.7rem;
-}
-#moneyOwnedOrNeededEqualToZero {
-  background-color: gray;
-  border-radius: 0.7rem;
-  padding: 0.3rem 0.7rem 0.3rem 0.7rem;
-}
-#payer {
-  color: #991b1b;
-  background-color: #f0f4f2;
-}
-#reciver {
-  color: green;
-  background-color: #f0f4f2;
-}
-#amount {
-  color: gray;
-  background-color: #f0f4f2;
-}
-
-@media screen and (min-width: 0px) and (max-width: 480px) {
-  #body {
-    flex-direction: column;
-  }
-  .nameField {
-    width: 8rem;
-  }
-  .priceField {
-    width: 7rem;
-  }
-}
-@media screen and (min-width: 481px) and (max-width: 768px) {
-  #body {
-    flex-direction: column;
-  }
-}
-@media screen and (min-width: 769px) and (max-width: 1280px) {
-}
-@media screen and (min-width: 1280px) {
-}
-</style>
