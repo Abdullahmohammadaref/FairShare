@@ -6,6 +6,65 @@ between each other in a fair and easy manner. It provides Realtime collaborative
 interface, data storage, and transfer plan generator to settle debt with the least
 possible transfers and reducing overall transaction fees.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    B["<b>Browser</b><br/>Shareable room link"]
+    UI["<b>Vue 3 UI</b><br/>local ref() + computed()"]
+    RT["<b>Supabase Realtime</b><br/>WebSocket updates"]
+    PG["<b>PostgreSQL</b><br/>Rooms · Members · Items<br/>ItemConsumptions"]
+    GS["<b>Greedy Settlement</b><br/>O(n log n) transfer plan"]
+    TR["<b>Triggers & RLS</b><br/>derived state · access rules"]
+
+    B --> UI
+    UI --> RT
+    UI --> PG
+    UI -.-> GS
+    RT <--> PG
+    RT ~~~ GS
+    PG --> TR
+
+    style UI stroke-width:2.5px
+```
+
+
+## Database Schema
+
+```mermaid
+erDiagram
+    Room {
+        uuid id PK
+    }
+    Member {
+        uuid id PK
+        string name
+        uuid room_id FK
+    }
+    Item {
+        uuid id PK
+        string name
+        float4 price
+        uuid payer_id FK
+        uuid room_id FK
+    }
+    ItemProportions {
+        uuid id PK
+        uuid item_id FK
+        uuid member_id FK
+        number proportion
+        uuid room_id FK
+    }
+
+    Room ||--o{ Member : "room_id"
+    Room ||--o{ Item : "room_id"
+    Room ||--o{ ItemProportions : "room_id"
+    Member ||--o{ Item : "payer_id"
+    Member ||--o{ ItemProportions : "member_id"
+    Item ||--o{ ItemProportions : "item_id"
+```
+
+
 ## Requirements
 - Node.js: 22.12.0 (or newer).
 
