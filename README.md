@@ -31,38 +31,7 @@ flowchart TD
 
 ## Database Schema
 
-```mermaid
-erDiagram
-    Room {
-        uuid id PK
-    }
-    Member {
-        uuid id PK
-        string name
-        uuid room_id FK
-    }
-    Item {
-        uuid id PK
-        string name
-        float4 price
-        uuid payer_id FK
-        uuid room_id FK
-    }
-    ItemProportions {
-        uuid id PK
-        uuid item_id FK
-        uuid member_id FK
-        number proportion
-        uuid room_id FK
-    }
-
-    Room ||--o{ Member : "room_id"
-    Room ||--o{ Item : "room_id"
-    Room ||--o{ ItemProportions : "room_id"
-    Member ||--o{ Item : "payer_id"
-    Member ||--o{ ItemProportions : "member_id"
-    Item ||--o{ ItemProportions : "item_id"
-```
+![FairShare database schema](database-schema.svg)
 
 
 ## Requirements
